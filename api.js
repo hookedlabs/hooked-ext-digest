@@ -1,45 +1,33 @@
 /*
- * The extension's routes, under /api/example. Each key is a path below that prefix ('' is the
- * prefix itself), each value maps HTTP methods to handlers. `ctx` is hooked's API for extensions
- * (hooked server/ext/context.js): ctx.json, ctx.fail, ctx.readJson, ctx.settings, ctx.hookedDir…
- *   GET  /api/example        the notes, as JSON (what the tool reads)
- *   GET  /api/example/view   the desktop page (server/view.js)
- *   POST /api/example/view   the page's buttons and form
- *   POST /api/example/note   the session menu action: a note pointing to that session
+ * /api/digest. GET without `date` → the history index and the latest date. GET with `date` → that
+ * digest (or { status: 'absent' } if never generated). POST { date?, force? } → starts the
+ * generation (async); the client polls GET until the status is `done`, `partial` or `error`.
+ * The agent tool get_digest calls this route; it stays in the core list of tools.
  */
-import { createStore } from './server/store.js';
-import { pageView, pageAction } from './server/view.js';
-import { addNote } from './lib/notes.js';
+import { useDigestContext, listDigests, readDigest, startGeneration, isValidDate, yesterdayLocal } from './server/digests.js';
 
 export default (ctx) => {
-  const base = createStore(ctx.hookedDir);
-  // Every write updates the count next to the page. `?.`: a hooked older than ctx.setBadge
-  // still loads the extension.
-  const store = { read: base.read, write: (notes) => { base.write(notes); ctx.setBadge?.({ count: notes.length }); } };
-  const greeting = () => ctx.settings()['example.greeting'] || 'Hello from an extension';
+  useDigestContext(ctx);
   return {
     '': {
-      GET: () => ctx.json({ notes: store.read() }),
-    },
-    view: {
-      GET: () => ctx.json(pageView({ notes: store.read(), greeting: greeting() })),
-      POST: async (request) => {
-        try {
-          return ctx.json(pageAction(await ctx.readJson(request), store));
-        } catch (e) {
-          return ctx.json({ error: e.message || String(e) }, { status: e.code || 500 });
+      GET(request) {
+        const date = new URL(request.url).searchParams.get('date');
+        if (date) {
+          if (!isValidDate(date)) return ctx.fail(400, 'invalid date');
+          return ctx.json(readDigest(date) || { date, status: 'absent' });
         }
+        const digests = listDigests();
+        return ctx.json({ digests, latest: digests[0]?.date || null, yesterday: yesterdayLocal() });
       },
-    },
-    note: {
-      POST: async (request) => {
-        const { sessionId } = (await ctx.readJson(request)) || {};
-        const notes = addNote(store.read(), `Note on session ${String(sessionId || '').slice(0, 8)}`);
-        notes[0].session = sessionId || null;
-        store.write(notes);
-        // A system notification in the apps; a click opens the page.
-        ctx.notify?.({ key: notes[0].id, title: 'Note added', body: notes[0].text, open: { view: '' } });
-        return ctx.json({ flash: 'Note added', open: { page: 'example' } });
+      async POST(request) {
+        const body = await ctx.readJson(request);
+        const date = (body && typeof body.date === 'string' && body.date) || yesterdayLocal();
+        if (!isValidDate(date)) return ctx.fail(400, 'invalid date');
+        try {
+          return ctx.json({ ok: true, digest: startGeneration(date, { force: !!(body && body.force) }) });
+        } catch (e) {
+          return ctx.fail(500, e.message || String(e));
+        }
       },
     },
   };

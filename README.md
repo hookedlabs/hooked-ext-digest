@@ -1,84 +1,55 @@
-# hooked extension template
+# Digest for hooked
 
-A starting point for a [hooked](https://github.com/hookedlabs/hooked) extension that lives in its
-own repository. hooked installs it from git and loads it with no restart.
+A [hooked](https://github.com/hookedlabs/hooked) extension. Install it from the Store tab of the
+Extensions page, or with Install from git and `https://github.com/hookedlabs/hooked-ext-digest`.
 
-The template is a small working extension, Example. It has:
+A daily AI recap of the previous day's sessions: per session what was accomplished, what is pending,
+its status (shipped, in review, blocked…), plus highlights, blockers and the open questions.
 
-- a page in the desktop app, drawn from a declarative view (`server/view.js`),
-- a setting (`settings.json`),
-- a tool for the sessions hooked drives (`tools.cjs`),
-- an action in the session menu (`extension.json`, `contributes.sessionMenu`),
-- background work that starts and stops with the extension (`server/index.js`).
+- **Deterministic first, model second.** Sessions, prompts, tools, PR and issue links and pending
+  questions come from the transcripts; a utility call (`ctx.oneShot`: a traceless `claude -p`, or
+  pi's headless mode) only writes the prose. A model failure leaves a usable `partial` digest.
+  `digest.provider` picks the provider that runs it (empty: the utility provider, Settings →
+  Providers). `digest.model` applies when that provider has it (Claude's aliases, a pi provider's
+  `provider/id`), else the provider's default. The settings section lists the chosen provider's
+  models and clears the model when the provider changes.
+- **The scheduler only runs in the service** (`ctx.service`): a bare `npm run live` never runs
+  the model. It backfills yesterday at start, then fires daily at `digest.hour`. Switching the
+  extension off stops it; manual generation from the page works whatever `digest.auto` says.
+- **Custom instructions** (`digest.instructions`, up to 4000 characters) are appended to the prompt
+  after the built-in rules. They can change the language, focus or tone, never the JSON shape: the
+  digest is parsed from it. Empty adds nothing, so the prompt stays byte for byte the same.
+- **Settings stay in `settings.json`** (`digest: { auto, hour, provider, model, instructions }`), where the
+  desktop and Android apps edit them natively. The settings section asks for no capability: the digest
+  runs on pi too.
+- **Data stays in `HOOKED_DIR/digests/<date>.json`**, as before the extension.
+- **Our own runs are hidden.** Utility calls leave no session; runs from before that recorded one,
+  and the generation prompt starts with `ctx.DIGEST_PROMPT_PREFIX`. The core keeps that constant
+  (`server/config.js`) so the session list, Stats and auto-tags skip them even with the extension off.
+- **The agent tool `get_digest` stays in the core** list of tools (its position is part of every
+  session's prompt prefix). With the extension off it answers `extension_off`.
+- **Tests stub the model** with `HOOKED_DIGEST_STUB` (a JSON string returned instead of calling it).
+- API: `GET /api/digest[?date=]`, `POST /api/digest { date?, force? }` (`api.js`). The desktop and
+  Android apps call them from their native Digest pages, which disappear when the extension is off.
+- **Settings keys** (`digest`) are declared in this repository's `settings.json`, with their defaults and
+  validation: hooked's settings carry them only while the extension is on. Switched off, they leave
+  `GET /api/settings`, a write ignores them, and `settings.json` keeps their values for when it is
+  switched on again.
+- **Default tab.** `page.defaultNav` puts the page in the navigation of a fresh install (`navTabs`
+  unset).
 
-## Create your extension
-
-1. Click **Use this template** on GitHub, and create the repository in `hookedlabs` (or anywhere).
-2. Clone it, then rename the extension:
-
-   ```bash
-   node scripts/rename.mjs my-extension "My extension"
-   ```
-
-3. Run the tests:
-
-   ```bash
-   npm test
-   ```
-
-4. Load it into a real hooked. `HOOKED_CHECKOUT` is a clone of `hookedlabs/hooked` with its
-   dependencies installed (`npm ci`). The check uses temporary folders only:
-
-   ```bash
-   HOOKED_CHECKOUT=../hooked npm run check
-   ```
-
-5. Replace the notes with what your extension does.
-
-## Install it in hooked
-
-In hooked, open Settings, then Extensions, then Install from git. Type the repository URL. Add
-`#branch` to install another branch than `main`. hooked shows the commit it installed.
-
-While you develop, link the folder instead. hooked then reloads it on demand:
+## Develop
 
 ```bash
-ln -s "$PWD" ~/.claude/hooked/extensions/my-extension
-curl -X POST localhost:4123/api/extensions/reload -H 'Content-Type: application/json' -d '{"id":"my-extension"}'
+npm ci
+HOOKED_CHECKOUT=../hooked npm test   # the tests (vitest)
+HOOKED_CHECKOUT=../hooked npm run check   # loads the extension into a real hooked
 ```
 
-The folder name must be the extension id.
+`HOOKED_CHECKOUT` is a clone of hookedlabs/hooked with its dependencies (`npm ci`): some tests
+drive hooked's own modules (its extension context, auth, settings), the way the extension runs.
+Both default to a folder next to this one.
 
-## Files
+## Versions
 
-| File | What it is |
-|---|---|
-| `extension.json` | The manifest: id, label, version, `api: 1`, page, contributions |
-| `api.js` | The routes, under `/api/<id>` |
-| `server/index.js` | The lifecycle: `start`, `stop`, `available` (all optional) |
-| `server/view.js` | The desktop page as a tree of nodes |
-| `settings.json` | The settings the extension adds to hooked's settings |
-| `tools.cjs` | Tools for the sessions hooked drives |
-| `lib/` | Pure logic, tested with `node --test` |
-| `test/` | Tests. hooked does not load this folder |
-| `scripts/check.mjs` | Loads the extension into a real hooked and calls its routes |
-
-The full contract is in hooked's [docs/extensions.md](https://github.com/hookedlabs/hooked/blob/main/docs/extensions.md).
-
-## Rules
-
-- An extension imports only `node:` modules and its own files. hooked refuses any other import,
-  and it does not install dependencies. If you need a library, bundle it into a file of the
-  extension.
-- The extension runs inside hooked, with access to every session and to the disk. Keep background
-  work cheap, and make `stop()` undo what `start()` did.
-- The desktop page must be a declarative view (`desktop.view`). A native page needs code in the
-  desktop app, which an extension from git cannot bring.
-- Android does not draw declarative views yet: the page shows on the desktop and web apps only.
-- Keep the data of the extension in its own folder under `ctx.hookedDir`.
-
-## CI
-
-`.github/workflows/ci.yml` runs the tests, then loads the extension into hooked's `main` branch.
-It also runs every Monday, so a change in hooked that breaks the extension shows up even when
-the extension does not change.
+A release is a tag `vX.Y.Z` on `main`, with the same version in `extension.json`.

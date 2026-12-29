@@ -1,3 +1,12 @@
 {
-  "example.greeting": { "type": "string", "label": "Greeting", "hint": "Shown at the top of the page.", "maxLength": 200, "default": "Hello from an extension", "placeholder": "Hello" }
+  "digest": {
+    "type": "object",
+    "properties": {
+      "auto": { "type": "bool", "default": true },
+      "hour": { "type": "integer", "min": 0, "max": 23, "default": 7 },
+      "provider": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$", "patternHint": "must be a provider id", "allowEmpty": true, "default": "" },
+      "model": { "type": "string", "pattern": "^[A-Za-z0-9._:/@+-]{1,160}$", "patternHint": "must be a model id", "allowEmpty": true, "default": "" },
+      "instructions": { "type": "string", "trim": true, "allowEmpty": true, "maxLength": 4000, "default": "" }
+    }
+  }
 }
